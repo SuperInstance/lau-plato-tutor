@@ -63,15 +63,22 @@ impl TutorResponse {
         self.features.push(num_val / 100.0);
 
         // Feature 4: negation detection
-        let negation_words = ["not", "no", "never", "neither", "nor", "cannot", "can't", "don't", "doesn't", "isn't", "aren't", "won't", "wouldn't"];
-        let has_negation = words.iter().any(|w| negation_words.contains(&(*w).to_lowercase().as_str()));
+        let negation_words = [
+            "not", "no", "never", "neither", "nor", "cannot", "can't", "don't", "doesn't", "isn't",
+            "aren't", "won't", "wouldn't",
+        ];
+        let has_negation = words
+            .iter()
+            .any(|w| negation_words.contains(&(*w).to_lowercase().as_str()));
         self.features.push(if has_negation { 1.0 } else { 0.0 });
 
         // Feature 5: question mark (uncertainty)
-        self.features.push(if self.text.contains('?') { 1.0 } else { 0.0 });
+        self.features
+            .push(if self.text.contains('?') { 1.0 } else { 0.0 });
 
         // Feature 6: exclamation (emphasis)
-        self.features.push(if self.text.contains('!') { 1.0 } else { 0.0 });
+        self.features
+            .push(if self.text.contains('!') { 1.0 } else { 0.0 });
 
         // Confidence based on length and presence of meaningful content
         self.confidence = if word_count > 0.0 {
@@ -85,7 +92,12 @@ impl TutorResponse {
     pub fn add_keyword_features(&mut self, keywords: &[&str]) {
         let lower = self.text.to_lowercase();
         for kw in keywords {
-            self.features.push(if lower.contains(kw.to_lowercase().as_str()) { 1.0 } else { 0.0 });
+            self.features
+                .push(if lower.contains(kw.to_lowercase().as_str()) {
+                    1.0
+                } else {
+                    0.0
+                });
         }
     }
 
@@ -93,7 +105,12 @@ impl TutorResponse {
     pub fn add_concept_features(&mut self, concepts: &[&str]) {
         let lower = self.text.to_lowercase();
         for concept in concepts {
-            self.features.push(if lower.contains(concept.to_lowercase().as_str()) { 1.0 } else { 0.0 });
+            self.features
+                .push(if lower.contains(concept.to_lowercase().as_str()) {
+                    1.0
+                } else {
+                    0.0
+                });
         }
     }
 }
@@ -257,15 +274,25 @@ impl MeaningSpace {
                 }
                 1.0 - (dot / (mag_a * mag_b))
             }
-            DistanceMetric::Euclidean => {
-                a.iter().zip(b.iter()).take(len).map(|(x, y)| (x - y).powi(2)).sum::<f64>().sqrt()
-            }
-            DistanceMetric::Manhattan => {
-                a.iter().zip(b.iter()).take(len).map(|(x, y)| (x - y).abs()).sum()
-            }
-            DistanceMetric::Hamming => {
-                a.iter().zip(b.iter()).take(len).filter(|(&x, &y)| (x - y).abs() > 0.5).count() as f64
-            }
+            DistanceMetric::Euclidean => a
+                .iter()
+                .zip(b.iter())
+                .take(len)
+                .map(|(x, y)| (x - y).powi(2))
+                .sum::<f64>()
+                .sqrt(),
+            DistanceMetric::Manhattan => a
+                .iter()
+                .zip(b.iter())
+                .take(len)
+                .map(|(x, y)| (x - y).abs())
+                .sum(),
+            DistanceMetric::Hamming => a
+                .iter()
+                .zip(b.iter())
+                .take(len)
+                .filter(|(&x, &y)| (x - y).abs() > 0.5)
+                .count() as f64,
         }
     }
 
@@ -390,7 +417,10 @@ impl TutorEvaluation {
             } else {
                 self.concepts_missing.join(", ")
             };
-            format!("You're on the right track! Consider reviewing: {}.", missing)
+            format!(
+                "You're on the right track! Consider reviewing: {}.",
+                missing
+            )
         } else {
             "Not quite, but that's okay — learning is a process. Try again!".to_string()
         }
@@ -415,7 +445,12 @@ pub struct TutorQuestion {
 
 impl TutorQuestion {
     pub fn new(prompt: &str, answer: &str) -> Self {
-        let id = format!("q-{}", &prompt[..prompt.len().min(8)].to_lowercase().replace(' ', "-"));
+        let id = format!(
+            "q-{}",
+            &prompt[..prompt.len().min(8)]
+                .to_lowercase()
+                .replace(' ', "-")
+        );
         Self {
             id,
             prompt: prompt.to_string(),
@@ -668,16 +703,13 @@ impl TutorRoom {
 
         let current_lesson = self.lessons.get(*lesson_idx).map(|l| l.title.clone());
 
-        let last_score = self
-            .student_history
-            .get(student_id)
-            .and_then(|r| {
-                if r.lessons_completed.is_empty() {
-                    None
-                } else {
-                    Some(r.total_score / r.lessons_completed.len() as f64)
-                }
-            });
+        let last_score = self.student_history.get(student_id).and_then(|r| {
+            if r.lessons_completed.is_empty() {
+                None
+            } else {
+                Some(r.total_score / r.lessons_completed.len() as f64)
+            }
+        });
 
         let baton = current_lesson.as_ref().map(|l| {
             let score_str = last_score
@@ -783,21 +815,20 @@ pub fn conservation_lesson() -> TutorLesson {
         "When a ball rolls uphill, what happens to its kinetic energy?",
         "Kinetic energy decreases and potential energy increases",
     );
-    q2.intended.add_variant("kinetic energy goes down potential goes up");
+    q2.intended
+        .add_variant("kinetic energy goes down potential goes up");
     q2.intended.add_variant("it slows down and gains height");
     q2.intended.require_concept("kinetic");
     q2.intended.require_concept("decreases");
     q2.intended.forbid_concept("destroyed");
-    q2.intended.add_partial_credit(PartialRule::new("kinetic", "destroyed", 0.5));
+    q2.intended
+        .add_partial_credit(PartialRule::new("kinetic", "destroyed", 0.5));
     q2.concept_tested = "kinetic-potential".to_string();
     q2.difficulty = 0.5;
     q2.set_explanation("Kinetic energy converts to potential energy as the ball gains height.");
     lesson.add_question(q2);
 
-    let mut q3 = TutorQuestion::new(
-        "What is the unit of energy?",
-        "Joule",
-    );
+    let mut q3 = TutorQuestion::new("What is the unit of energy?", "Joule");
     q3.intended.add_variant("joules");
     q3.intended.add_variant("j");
     q3.intended.add_variant("the joule");
@@ -817,7 +848,9 @@ pub fn conservation_lesson() -> TutorLesson {
     q4.intended.forbid_concept("destroyed");
     q4.concept_tested = "conservation-law".to_string();
     q4.difficulty = 0.4;
-    q4.set_explanation("Energy conservation means energy is never destroyed, only converted between forms.");
+    q4.set_explanation(
+        "Energy conservation means energy is never destroyed, only converted between forms.",
+    );
     lesson.add_question(q4);
 
     let mut q5 = TutorQuestion::new(
@@ -840,15 +873,14 @@ pub fn conservation_lesson() -> TutorLesson {
 pub fn symmetry_lesson() -> TutorLesson {
     let mut lesson = TutorLesson::new("Symmetry Detection", "mathematics");
 
-    let mut q1 = TutorQuestion::new(
-        "How many lines of symmetry does a square have?",
-        "Four",
-    );
+    let mut q1 = TutorQuestion::new("How many lines of symmetry does a square have?", "Four");
     q1.intended.add_variant("4");
     q1.intended.add_variant("four lines");
     q1.concept_tested = "reflection-symmetry".to_string();
     q1.difficulty = 0.3;
-    q1.set_explanation("A square has 4 lines of symmetry: horizontal, vertical, and two diagonals.");
+    q1.set_explanation(
+        "A square has 4 lines of symmetry: horizontal, vertical, and two diagonals.",
+    );
     lesson.add_question(q1);
 
     let mut q2 = TutorQuestion::new(
@@ -905,17 +937,15 @@ pub fn symmetry_lesson() -> TutorLesson {
 
 /// Questions about a specific cultural tradition.
 pub fn tradition_lesson(tradition: &str) -> TutorLesson {
-    let mut lesson = TutorLesson::new(
-        &format!("{} Tradition", tradition),
-        "cultural-studies",
-    );
+    let mut lesson = TutorLesson::new(&format!("{} Tradition", tradition), "cultural-studies");
 
     let mut q1 = TutorQuestion::new(
         &format!("What is {} known for?", tradition),
         &format!("{} is a cultural tradition", tradition),
     );
     q1.intended.add_variant(tradition);
-    q1.intended.require_concept(tradition.to_lowercase().as_str());
+    q1.intended
+        .require_concept(tradition.to_lowercase().as_str());
     q1.concept_tested = "overview".to_string();
     q1.difficulty = 0.3;
     lesson.add_question(q1);
@@ -989,15 +1019,24 @@ mod tests {
     #[test]
     fn test_response_features_not_empty() {
         let r = TutorResponse::new("hello world");
-        assert!(r.features.len() >= 6, "should have at least 6 base features");
+        assert!(
+            r.features.len() >= 6,
+            "should have at least 6 base features"
+        );
     }
 
     #[test]
     fn test_response_length_features() {
         let short = TutorResponse::new("hi");
         let long = TutorResponse::new("this is a much longer response with many words in it");
-        assert!(short.features[0] < long.features[0], "short text should have smaller length feature");
-        assert!(short.features[1] < long.features[1], "short text should have smaller word count feature");
+        assert!(
+            short.features[0] < long.features[0],
+            "short text should have smaller length feature"
+        );
+        assert!(
+            short.features[1] < long.features[1],
+            "short text should have smaller word count feature"
+        );
     }
 
     #[test]
@@ -1126,7 +1165,11 @@ mod tests {
         let space = MeaningSpace::new(8, DistanceMetric::Cosine);
         let v = vec![1.0, 0.5, 0.3, 0.0, 0.0, 0.0, 0.0, 0.0];
         let d = space.distance(&v, &v);
-        assert!(d.abs() < 0.001, "identical vectors should have ~0 distance, got {}", d);
+        assert!(
+            d.abs() < 0.001,
+            "identical vectors should have ~0 distance, got {}",
+            d
+        );
     }
 
     #[test]
@@ -1135,7 +1178,11 @@ mod tests {
         let a = vec![1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
         let b = vec![0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
         let d = space.distance(&a, &b);
-        assert!((d - 1.0).abs() < 0.001, "orthogonal vectors should have distance ~1, got {}", d);
+        assert!(
+            (d - 1.0).abs() < 0.001,
+            "orthogonal vectors should have distance ~1, got {}",
+            d
+        );
     }
 
     #[test]
@@ -1267,7 +1314,10 @@ mod tests {
     #[test]
     fn test_eval_feedback_wrong() {
         let e = TutorEvaluation::new("test", 0.1);
-        assert!(e.feedback_for_student().contains("Not quite") || e.feedback_for_student().contains("okay"));
+        assert!(
+            e.feedback_for_student().contains("Not quite")
+                || e.feedback_for_student().contains("okay")
+        );
     }
 
     // --- TutorQuestion tests ---
@@ -1607,7 +1657,11 @@ mod tests {
         // Sloppy answer — close enough
         let resp = TutorResponse::new("energy is conserved");
         let eval = q.evaluate(&resp, &space);
-        assert!(eval.score > 0.5, "sloppy answer should score well, got {}", eval.score);
+        assert!(
+            eval.score > 0.5,
+            "sloppy answer should score well, got {}",
+            eval.score
+        );
     }
 
     #[test]
@@ -1617,7 +1671,11 @@ mod tests {
         q.intended.require_concept("joule");
         let resp = TutorResponse::new("banana");
         let eval = q.evaluate(&resp, &space);
-        assert!(eval.score < 0.75, "wrong answer should score low, got {}", eval.score);
+        assert!(
+            eval.score < 0.75,
+            "wrong answer should score low, got {}",
+            eval.score
+        );
     }
 
     #[test]
@@ -1672,14 +1730,22 @@ mod tests {
 
         let resp = TutorResponse::new("yes energy is destroyed");
         let eval = q.evaluate(&resp, &space);
-        assert!(eval.score < 0.5, "forbidden concepts should penalize, got {}", eval.score);
+        assert!(
+            eval.score < 0.5,
+            "forbidden concepts should penalize, got {}",
+            eval.score
+        );
     }
 
     #[test]
     fn test_partial_credit_applies() {
         let space = MeaningSpace::new(8, DistanceMetric::Cosine);
-        let mut q = TutorQuestion::new("What happens when a ball goes up?", "kinetic decreases potential increases");
-        q.intended.add_partial_credit(PartialRule::new("kinetic", "destroyed", 0.5));
+        let mut q = TutorQuestion::new(
+            "What happens when a ball goes up?",
+            "kinetic decreases potential increases",
+        );
+        q.intended
+            .add_partial_credit(PartialRule::new("kinetic", "destroyed", 0.5));
 
         let resp = TutorResponse::new("kinetic energy changes");
         let eval = q.evaluate(&resp, &space);
