@@ -1,13 +1,61 @@
 //! # lau-plato-tutor
 //!
 //! The PLATO tutoring language — inspired by the original PLATO system from UIUC (1970s).
-//! Evaluates student responses in a meaning space, not a string-matching space.
-//! Uses a single embedding (feature vectors) to determine if the student's answer is
-//! "close enough" to the intended answer. Sloppy logic, smooth operation.
+//! Scores a student's answer by the words it shares with the model answer or a
+//! listed variant, plus required and forbidden concepts. This is keyword
+//! matching, not an understanding of meaning.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// A finite number written in the word.
+fn number(word: &str) -> Option<f64> {
+    word.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
+
+/// Lower-case words with surrounding punctuation removed.
+fn words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .replace('’', "'")
+        .split(|c: char| !(c.is_alphanumeric() || c == '\'' || c == '.'))
+        .map(|w| w.trim_matches(|c| c == '\'' || c == '.').to_string())
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+/// Does `phrase` occur in `text` as a run of whole words? An empty phrase
+/// occurs nowhere.
+fn mentions(text: &str, phrase: &str) -> bool {
+    let (text, phrase) = (words(text), words(phrase));
+    !phrase.is_empty() && text.windows(phrase.len()).any(|w| w == phrase)
+}
+
+const NEGATIONS: [&str; 13] = [
+    "not", "no", "never", "neither", "nor", "cannot", "can't", "don't", "doesn't", "isn't",
+    "aren't", "won't", "wouldn't",
+];
+
+const FILLERS: [&str; 10] = ["a", "an", "the", "is", "are", "it", "of", "to", "and", "or"];
+
+/// Share of the answer's words (ignoring filler words) found in the response.
+fn overlap(response: &[String], answer: &[String]) -> f64 {
+    let mut wanted: Vec<&String> = answer
+        .iter()
+        .filter(|w| !FILLERS.contains(&w.as_str()))
+        .collect();
+    wanted.sort();
+    wanted.dedup();
+    if wanted.is_empty() {
+        return 0.0;
+    }
+    let found = wanted.iter().filter(|w| response.contains(w)).count();
+    found as f64 / wanted.len() as f64
+}
 
 // ---------------------------------------------------------------------------
 // 1. TutorResponse — what the student said/typed
@@ -41,7 +89,8 @@ impl TutorResponse {
 
     /// Turn text into a feature vector (deterministic, no LLM needed).
     pub fn extract_features(&mut self) {
-        let words: Vec<&str> = self.text.split_whitespace().collect();
+        self.features.clear();
+        let words = words(&self.text);
         let word_count = words.len() as f64;
 
         // Feature 0: length normalization (character count, normalized)
@@ -52,24 +101,15 @@ impl TutorResponse {
         self.features.push(word_count / 20.0);
 
         // Feature 2: has numeric value
-        let has_number = words.iter().any(|w| w.parse::<f64>().is_ok());
+        let has_number = words.iter().any(|w| number(w).is_some());
         self.features.push(if has_number { 1.0 } else { 0.0 });
 
         // Feature 3: extracted numeric value (0 if none)
-        let num_val = words
-            .iter()
-            .find_map(|w| w.parse::<f64>().ok())
-            .unwrap_or(0.0);
+        let num_val = words.iter().find_map(|w| number(w)).unwrap_or(0.0);
         self.features.push(num_val / 100.0);
 
         // Feature 4: negation detection
-        let negation_words = [
-            "not", "no", "never", "neither", "nor", "cannot", "can't", "don't", "doesn't", "isn't",
-            "aren't", "won't", "wouldn't",
-        ];
-        let has_negation = words
-            .iter()
-            .any(|w| negation_words.contains(&(*w).to_lowercase().as_str()));
+        let has_negation = words.iter().any(|w| NEGATIONS.contains(&w.as_str()));
         self.features.push(if has_negation { 1.0 } else { 0.0 });
 
         // Feature 5: question mark (uncertainty)
@@ -90,27 +130,20 @@ impl TutorResponse {
 
     /// Add keyword presence features (0/1 per keyword).
     pub fn add_keyword_features(&mut self, keywords: &[&str]) {
-        let lower = self.text.to_lowercase();
         for kw in keywords {
             self.features
-                .push(if lower.contains(kw.to_lowercase().as_str()) {
-                    1.0
-                } else {
-                    0.0
-                });
+                .push(if mentions(&self.text, kw) { 1.0 } else { 0.0 });
         }
     }
 
     /// Add concept presence features (0/1 per concept group).
     pub fn add_concept_features(&mut self, concepts: &[&str]) {
-        let lower = self.text.to_lowercase();
         for concept in concepts {
-            self.features
-                .push(if lower.contains(concept.to_lowercase().as_str()) {
-                    1.0
-                } else {
-                    0.0
-                });
+            self.features.push(if mentions(&self.text, concept) {
+                1.0
+            } else {
+                0.0
+            });
         }
     }
 }
@@ -132,14 +165,17 @@ impl PartialRule {
         Self {
             if_present: if_present.to_lowercase(),
             if_absent: if_absent.to_lowercase(),
-            credit: credit.clamp(0.0, 1.0),
+            credit: if credit.is_nan() {
+                0.0
+            } else {
+                credit.clamp(0.0, 1.0)
+            },
         }
     }
 
-    /// Check if this rule applies to the given response text.
+    /// Check if this partial rule applies to the given text (whole words).
     pub fn applies_to(&self, text: &str) -> bool {
-        let lower = text.to_lowercase();
-        lower.contains(&self.if_present) && !lower.contains(&self.if_absent)
+        mentions(text, &self.if_present) && !mentions(text, &self.if_absent)
     }
 }
 
@@ -197,22 +233,20 @@ impl IntendedAnswer {
         self.features = resp.features;
     }
 
-    /// Check if text contains all required concepts.
+    /// The required concepts that appear in the text as whole words.
     pub fn has_required_concepts(&self, text: &str) -> Vec<String> {
-        let lower = text.to_lowercase();
         self.concepts_required
             .iter()
-            .filter(|c| lower.contains(c.as_str()))
+            .filter(|c| mentions(text, c))
             .cloned()
             .collect()
     }
 
-    /// Check if text contains any forbidden concepts.
+    /// The forbidden concepts that appear in the text as whole words.
     pub fn has_forbidden_concepts(&self, text: &str) -> Vec<String> {
-        let lower = text.to_lowercase();
         self.concepts_forbidden
             .iter()
-            .filter(|c| lower.contains(c.as_str()))
+            .filter(|c| mentions(text, c))
             .cloned()
             .collect()
     }
@@ -226,10 +260,13 @@ impl IntendedAnswer {
             .fold(0.0, f64::max)
     }
 
-    /// Check exact or variant match.
+    /// Is the text the answer or a listed variant, ignoring case and punctuation?
     pub fn is_exact_or_variant(&self, text: &str) -> bool {
-        let lower = text.to_lowercase().trim().to_string();
-        lower == self.text.trim() || self.acceptable_variants.iter().any(|v| lower == v.trim())
+        let given = words(text);
+        !given.is_empty()
+            && std::iter::once(&self.text)
+                .chain(&self.acceptable_variants)
+                .any(|a| words(a) == given)
     }
 }
 
@@ -320,33 +357,49 @@ impl MeaningSpace {
         self.match_score(response, intended) >= threshold
     }
 
-    /// How close is the response to the intended answer? Returns 0-1.
+    /// Score a response from 0 to 1 by the words it shares with an answer.
+    ///
+    /// The answer itself or a variant scores 1. Otherwise: 0.7 times the share
+    /// of the closest answer's words that appear, plus 0.3 times the share of
+    /// required concepts, less 0.3 for a forbidden one, capped at 0.3 if the
+    /// response has a negation and that answer has none. This is keyword matching: it does
+    /// not understand sentences, and `distance_metric` does not affect it.
     pub fn match_score(&self, response: &TutorResponse, intended: &IntendedAnswer) -> f64 {
-        // If exact or variant match, high score
         if intended.is_exact_or_variant(&response.text) {
             return 1.0;
         }
-
-        // Start with embedding similarity
-        let sim = self.similarity(&response.features, &intended.features);
-
-        // Check required concepts
-        let required = &intended.concepts_required;
-        let mut concept_bonus = 0.0;
-        if !required.is_empty() {
-            let present = intended.has_required_concepts(&response.text);
-            concept_bonus = present.len() as f64 / required.len() as f64 * 0.3;
+        let given = words(&response.text);
+        if given.is_empty() {
+            return 0.0;
         }
+        let negated = |w: &[String]| w.iter().any(|w| NEGATIONS.contains(&w.as_str()));
+        let (share, answer_negated) = std::iter::once(&intended.text)
+            .chain(&intended.acceptable_variants)
+            .map(|a| {
+                let a = words(a);
+                (overlap(&given, &a), negated(&a))
+            })
+            .fold((0.0, false), |best, x| if x.0 > best.0 { x } else { best });
 
-        // Check forbidden concepts — penalty
-        let forbidden = intended.has_forbidden_concepts(&response.text);
-        let forbidden_penalty = if forbidden.is_empty() { 0.0 } else { 0.3 };
+        let required = &intended.concepts_required;
+        let concept_bonus = if required.is_empty() {
+            0.0
+        } else {
+            let present = intended.has_required_concepts(&response.text);
+            present.len() as f64 / required.len() as f64 * 0.3
+        };
+        let penalty = if intended.has_forbidden_concepts(&response.text).is_empty() {
+            0.0
+        } else {
+            0.3
+        };
 
-        // Partial credit
+        let mut score = (share * 0.7 + concept_bonus - penalty).max(0.0);
+        if share > 0.0 && negated(&given) && !answer_negated {
+            score = score.min(0.3);
+        }
         let partial = intended.calc_partial_credit(&response.text);
-
-        let base = sim * 0.7 + concept_bonus;
-        (base - forbidden_penalty).max(0.0).max(partial).min(1.0)
+        score.max(partial).min(1.0)
     }
 
     /// Find the best matching intended answer from candidates.
@@ -447,7 +500,10 @@ impl TutorQuestion {
     pub fn new(prompt: &str, answer: &str) -> Self {
         let id = format!(
             "q-{}",
-            &prompt[..prompt.len().min(8)]
+            prompt
+                .chars()
+                .take(8)
+                .collect::<String>()
                 .to_lowercase()
                 .replace(' ', "-")
         );
@@ -472,7 +528,7 @@ impl TutorQuestion {
             .intended
             .concepts_required
             .iter()
-            .filter(|c| !response.text.contains(c.as_str()))
+            .filter(|c| !mentions(&response.text, c))
             .cloned()
             .collect();
 
@@ -672,6 +728,9 @@ pub struct TutorRoom {
     pub student_history: HashMap<String, StudentRecord>,
     // Per-student lesson progress: (lesson_index, question_index)
     student_progress: HashMap<String, (usize, usize)>,
+    /// Scores each student has earned in the lesson they are on.
+    #[serde(default)]
+    student_scores: HashMap<String, Vec<f64>>,
 }
 
 impl TutorRoom {
@@ -683,6 +742,7 @@ impl TutorRoom {
             meaning_space: MeaningSpace::new(8, DistanceMetric::Cosine),
             student_history: HashMap::new(),
             student_progress: HashMap::new(),
+            student_scores: HashMap::new(),
         }
     }
 
@@ -696,7 +756,7 @@ impl TutorRoom {
             .entry(student_id.to_string())
             .or_insert_with(|| StudentRecord::new(student_id));
 
-        let (lesson_idx, _q_idx) = self
+        let (lesson_idx, q_idx) = self
             .student_progress
             .entry(student_id.to_string())
             .or_insert((0, 0));
@@ -721,7 +781,7 @@ impl TutorRoom {
         let hints = self
             .lessons
             .get(*lesson_idx)
-            .and_then(|l| l.questions.first())
+            .and_then(|l| l.questions.get(*q_idx))
             .map(|q| q.hints.clone())
             .unwrap_or_default();
 
@@ -734,53 +794,58 @@ impl TutorRoom {
         }
     }
 
-    /// Student leaves the room. Save progress.
+    /// Student beams out — if they have answered every question of their
+    /// lesson, record it and move them on.
     pub fn beam_out(&mut self, student_id: &str) {
-        if let Some((lesson_idx, _)) = self.student_progress.get(student_id).cloned() {
-            if let Some(lesson) = self.lessons.get(lesson_idx) {
-                if lesson.is_complete() {
-                    if let Some(record) = self.student_history.get_mut(student_id) {
-                        record.record_lesson(&lesson.id, lesson.current_score(), lesson.passed());
-                    }
-                    // Advance to next lesson
-                    if let Some(progress) = self.student_progress.get_mut(student_id) {
-                        progress.0 = lesson_idx + 1;
-                        progress.1 = 0;
-                    }
-                }
-            }
+        let Some(&(lesson_idx, q_idx)) = self.student_progress.get(student_id) else {
+            return;
+        };
+        let Some(lesson) = self.lessons.get(lesson_idx) else {
+            return;
+        };
+        if q_idx < lesson.questions.len() {
+            return;
         }
+        let scores = self.student_scores.remove(student_id).unwrap_or_default();
+        let score = scores.iter().sum::<f64>() / scores.len().max(1) as f64;
+        if let Some(record) = self.student_history.get_mut(student_id) {
+            record.record_lesson(&lesson.id, score, score >= lesson.threshold);
+        }
+        self.student_progress
+            .insert(student_id.to_string(), (lesson_idx + 1, 0));
     }
 
-    /// Evaluate a student's response in the current lesson.
+    /// Evaluate a student's answer to the question they are on.
     pub fn evaluate(&mut self, student_id: &str, response: &str) -> TutorEvaluation {
         let tutor_response = TutorResponse::new(response);
 
-        let (lesson_idx, _) = self
+        let position = self
             .student_progress
             .entry(student_id.to_string())
             .or_insert((0, 0));
-
-        if let Some(lesson) = self.lessons.get_mut(*lesson_idx) {
-            let eval = lesson.submit(&tutor_response, &self.meaning_space);
-
-            // Update strengths/weaknesses
-            if let Some(record) = self.student_history.get_mut(student_id) {
-                let concept = self
-                    .lessons
-                    .get(*lesson_idx)
-                    .and_then(|l| l.questions.get(l.current_index.saturating_sub(1)))
-                    .map(|q| q.concept_tested.clone())
-                    .unwrap_or_default();
-                if !concept.is_empty() {
-                    record.update_strengths(&concept, eval.credit);
-                }
-            }
-
-            eval
-        } else {
-            TutorEvaluation::new(response, 0.0)
+        let question = self
+            .lessons
+            .get(position.0)
+            .and_then(|l| l.questions.get(position.1));
+        let Some(question) = question else {
+            let mut eval = TutorEvaluation::new(response, 0.0);
+            eval.feedback = "No question is waiting for you.".to_string();
+            return eval;
+        };
+        let eval = question.evaluate(&tutor_response, &self.meaning_space);
+        position.1 += 1;
+        self.student_scores
+            .entry(student_id.to_string())
+            .or_default()
+            .push(eval.credit);
+        let record = self
+            .student_history
+            .entry(student_id.to_string())
+            .or_insert_with(|| StudentRecord::new(student_id));
+        if !question.concept_tested.is_empty() {
+            record.update_strengths(&question.concept_tested, eval.credit);
         }
+        eval
     }
 
     pub fn student_status(&self, student_id: &str) -> Option<&StudentRecord> {
@@ -845,7 +910,6 @@ pub fn conservation_lesson() -> TutorLesson {
     q4.intended.add_variant("no it is conserved");
     q4.intended.require_concept("no");
     q4.intended.forbid_concept("yes");
-    q4.intended.forbid_concept("destroyed");
     q4.concept_tested = "conservation-law".to_string();
     q4.difficulty = 0.4;
     q4.set_explanation(
