@@ -1282,7 +1282,7 @@ mod tests {
         let a = vec![1.0, 0.5, 0.3, 0.0, 0.0, 0.0, 0.0, 0.0];
         let b = vec![1.0, 0.5, 0.3, 0.0, 0.0, 0.0, 0.0, 0.0];
         let sim = space.similarity(&a, &b);
-        assert!(sim >= 0.0 && sim <= 1.0);
+        assert!((0.0..=1.0).contains(&sim));
         assert!(sim > 0.99);
     }
 
