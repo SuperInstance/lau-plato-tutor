@@ -415,7 +415,7 @@ pub struct TutorQuestion {
 
 impl TutorQuestion {
     pub fn new(prompt: &str, answer: &str) -> Self {
-        let id = format!("q-{}", &prompt[..prompt.len().min(8)].to_lowercase().replace(' ', "-"));
+        let id = format!("q-{}", prompt[..prompt.len().min(8)].to_lowercase().replace(' ', "-"));
         Self {
             id,
             prompt: prompt.to_string(),
