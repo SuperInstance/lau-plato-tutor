@@ -1,9 +1,10 @@
 [package]
 name = "lau-plato-tutor"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
-description = "The PLATO tutoring language — meaning-matched response evaluation in a single embedding space"
+description = "A quiz tutor in the spirit of PLATO that scores answers by keyword matching"
 license = "MIT"
+exclude = ["AGENT.md", "CLAUDE.md", "memory/", "target/"]
 repository = "https://github.com/SuperInstance/lau-plato-tutor"
 
 [dependencies]
